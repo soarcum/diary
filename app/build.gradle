@@ -1,0 +1,121 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// 💡 引入根目录的全局配置中心
+apply from: '../config.gradle'
+
+// 💡 动态且安全地获取 GitHub 个人访问令牌，优先从环境变量读取（CI环境），其次读取本地配置文件（本地环境），杜绝凭证硬编码泄露
+def getGithubToken() {
+    def envToken = System.getenv("GITHUB_TOKEN")
+    if (envToken != null && !envToken.trim().isEmpty()) {
+        return envToken.trim()
+    }
+    try {
+        // 本地环境：尝试读取上一级 app-store 或是本目录下的 .github_token
+        def tokenFile = file("../.github_token")
+        if (!tokenFile.exists()) {
+            tokenFile = file("../../app-store/.github_token")
+        }
+        if (tokenFile.exists()) {
+            return tokenFile.text.trim()
+        }
+    } catch (Exception e) {
+        // 静默忽略
+    }
+    return ""
+}
+
+android {
+    namespace rootProject.ext.applicationId
+    compileSdk 34
+
+    defaultConfig {
+        applicationId rootProject.ext.applicationId
+        minSdk 24
+        targetSdk 34
+        versionCode rootProject.ext.versionCode
+        versionName rootProject.ext.versionName
+
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        vectorDrawables {
+            useSupportLibrary true
+        }
+
+        // 💡 动态注入编译期常量，供自动更新模块 UpdateManager 读取，避免硬编码
+        buildConfigField "String", "GITHUB_OWNER", "\"${rootProject.ext.githubOwner}\""
+        buildConfigField "String", "GITHUB_REPO", "\"${rootProject.ext.githubRepo}\""
+        buildConfigField "String", "GITHUB_TOKEN", "\"${getGithubToken()}\""
+    }
+
+    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    kotlinOptions {
+        jvmTarget = '1.8'
+    }
+    buildFeatures {
+        compose true
+        buildConfig true // 💡 启用 BuildConfig 功能，使 UpdateManager 动态读取 GitHub 仓库配置
+    }
+    composeOptions {
+        kotlinCompilerExtensionVersion '1.5.8'
+    }
+    packagingOptions {
+        resources {
+            excludes += '/META-INF/{AL2.0,LGPL2.1}'
+        }
+    }
+}
+
+dependencies {
+    // 基础 Android 核心和生命周期依赖
+    implementation 'androidx.core:core-ktx:1.12.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.7.0'
+    implementation 'androidx.activity:activity-compose:1.8.2'
+    
+    // Jetpack Compose 官方推荐的 BOM 依赖声明
+    implementation platform('androidx.compose:compose-bom:2024.02.00')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.navigation:navigation-compose:2.7.7'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0'
+    implementation 'androidx.compose.material:material-icons-extended'
+
+    // OkHttp (自动更新从 GitHub 稳定高速拉取 APK 所必需)
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+
+    // Coil (多媒体图片异步加载框架)
+    implementation 'io.coil-kt:coil-compose:2.6.0'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20231013'
+    androidTestImplementation 'androidx.test.ext:junit:1.1.5'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
+    androidTestImplementation platform('androidx.compose:compose-bom:2024.02.00')
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+}
