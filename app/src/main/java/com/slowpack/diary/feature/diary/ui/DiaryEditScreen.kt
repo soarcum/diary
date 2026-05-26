@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.slowpack.diary.feature.diary.utils.DiaryContentParser
 
 /**
  * 💡 高交互极简日记主编辑详情屏
@@ -43,6 +44,7 @@ fun DiaryEditScreen(
     val context = LocalContext.current
     val scrollState = rememberScrollState()
     var isMenuExpanded by remember { mutableStateOf(false) }
+    var isPreviewMode by remember { mutableStateOf(false) }
 
     // 💡 系统图片选择启动器
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -58,7 +60,10 @@ fun DiaryEditScreen(
     }
 
     DisposableEffect(Unit) {
-        onDispose { viewModel.stopAllAudio() }
+        onDispose {
+            // 退出页面时立即触发强力同步存盘并释放音频
+            viewModel.saveCurrentDiary()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -68,62 +73,87 @@ fun DiaryEditScreen(
                 .verticalScroll(scrollState)
                 .padding(start = 20.dp, end = 20.dp, top = 80.dp, bottom = 100.dp)
         ) {
-            // 💡 1. 标题输入框 (简约无边框，保底使用今天的日期)
-            TextField(
-                value = viewModel.editTitle,
-                onValueChange = { viewModel.editTitle = it },
-                placeholder = { Text("给今天起个标题吧...", style = MaterialTheme.typography.titleLarge) },
-                textStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
+            AnimatedContent(
+                targetState = isPreviewMode,
+                transitionSpec = {
+                    fadeIn() togetherWith fadeOut()
+                },
+                label = "mode_transition"
+            ) { preview ->
+                if (preview) {
+                    DiaryPreviewContent(
+                        title = viewModel.editTitle,
+                        content = viewModel.editContent,
+                        imagePaths = viewModel.editImagePaths,
+                        audioPath = viewModel.editAudioPath,
+                        createdAt = viewModel.editCreatedAt,
+                        answers = viewModel.editAnswers,
+                        editId = viewModel.editId,
+                        playingDiaryId = viewModel.playingDiaryId,
+                        isPlayingAudio = viewModel.isPlayingAudio,
+                        onTogglePlayAudio = { id, path -> viewModel.togglePlayAudio(id, path) }
+                    )
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // 💡 1. 标题输入框 (简约无边框，保底使用今天的日期)
+                        TextField(
+                            value = viewModel.editTitle,
+                            onValueChange = { viewModel.updateTitle(it) },
+                            placeholder = { Text("给今天起个标题吧...", style = MaterialTheme.typography.titleLarge) },
+                            textStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        
+                        Spacer(modifier = Modifier.height(6.dp))
             
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 💡 2. 轻量级多媒体文件渲染画廊与语音徽章
-            MediaPreviewList(
-                imagePaths = viewModel.editImagePaths,
-                audioPath = viewModel.editAudioPath,
-                editId = viewModel.editId,
-                playingDiaryId = viewModel.playingDiaryId,
-                isPlayingAudio = viewModel.isPlayingAudio,
-                onRemoveImage = { viewModel.removeImage(it) },
-                onTogglePlayAudio = { id, path -> viewModel.togglePlayAudio(id, path) },
-                onDeleteAudio = { viewModel.deleteAudio() }
-            )
-
-            Divider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 12.dp))
-
-            // 💡 3. 文字正文输入框 (无干扰纯净写作，自适应高度)
-            TextField(
-                value = viewModel.editContent,
-                onValueChange = { viewModel.editContent = it },
-                placeholder = { Text("此刻发生了什么有趣的事？直接写下来...", style = MaterialTheme.typography.bodyLarge) },
-                textStyle = MaterialTheme.typography.bodyLarge,
-                minLines = 10,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
-                ),
-                modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // 💡 4. 写不出东西时的 10 区块启发式问答区 (手风琴优雅折叠)
-            PromptQuestionsPanel(
-                answers = viewModel.editAnswers,
-                onAnswerChange = { key, valStr ->
-                    viewModel.editAnswers = viewModel.editAnswers + (key to valStr)
+                        // 💡 2. 轻量级多媒体文件渲染画廊与语音徽章
+                        MediaPreviewList(
+                            imagePaths = viewModel.editImagePaths,
+                            audioPath = viewModel.editAudioPath,
+                            editId = viewModel.editId,
+                            playingDiaryId = viewModel.playingDiaryId,
+                            isPlayingAudio = viewModel.isPlayingAudio,
+                            onRemoveImage = { viewModel.removeImage(it) },
+                            onTogglePlayAudio = { id, path -> viewModel.togglePlayAudio(id, path) },
+                            onDeleteAudio = { viewModel.deleteAudio() }
+                        )
+            
+                        Divider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 12.dp))
+            
+                        // 💡 3. 文字正文输入框 (无干扰纯净写作，自适应高度)
+                        TextField(
+                            value = viewModel.editContentValue,
+                            onValueChange = { viewModel.updateContentValue(it) },
+                            placeholder = { Text("此刻发生了什么有趣的事？直接写下来...", style = MaterialTheme.typography.bodyLarge) },
+                            textStyle = MaterialTheme.typography.bodyLarge,
+                            minLines = 10,
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            ),
+                            modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
+                        )
+            
+                        Spacer(modifier = Modifier.height(24.dp))
+            
+                        // 💡 4. 写不出东西时的 10 区块启发式问答区 (手风琴优雅折叠)
+                        PromptQuestionsPanel(
+                            answers = viewModel.editAnswers,
+                            onAnswerChange = { key, valStr ->
+                                viewModel.updateAnswers(viewModel.editAnswers + (key to valStr))
+                            }
+                        )
+                    }
                 }
-            )
+            }
         }
 
         // 💡 5. 顶部极简毛玻璃质感历史浮标栏 (包含保存和查看历史列表图标)
@@ -136,12 +166,70 @@ fun DiaryEditScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "今日笔尖",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "今日笔尖",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                
+                // 🏷 实时字数徽章，自动过滤图片标签计算
+                val cleanWordCount = remember(viewModel.editContent) {
+                    DiaryContentParser.getCleanWordCount(viewModel.editContent)
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                ) {
+                    Text(
+                        text = "$cleanWordCount 字",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            
+            // 💡 极简精致的编辑/预览滑动切换控制区
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .padding(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (!isPreviewMode) MaterialTheme.colorScheme.primary else Color.Transparent)
+                        .clickable { isPreviewMode = false }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "编辑",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (!isPreviewMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isPreviewMode) MaterialTheme.colorScheme.primary else Color.Transparent)
+                        .clickable { isPreviewMode = true }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "预览",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (isPreviewMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // 💾 保存按钮
                 IconButton(
@@ -152,7 +240,7 @@ fun DiaryEditScreen(
                 ) {
                     Icon(Icons.Default.Save, contentDescription = "存盘", tint = MaterialTheme.colorScheme.primary)
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 // 📜 历史日记悬浮小图标
                 IconButton(
                     onClick = {

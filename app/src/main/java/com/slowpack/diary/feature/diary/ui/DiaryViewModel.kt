@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.slowpack.diary.feature.diary.data.DiaryEntry
@@ -37,10 +39,24 @@ class DiaryViewModel(
     // 💡 当前撰写与编辑日记页面的核心字段状态
     var editId by mutableStateOf<String?>(null)
     var editTitle by mutableStateOf("")
-    var editContent by mutableStateOf("")
+        private set
+    
+    var editContentValue by mutableStateOf(TextFieldValue(""))
+        private set
+        
+    val editContent: String
+        get() = editContentValue.text
+        
     var editAudioPath by mutableStateOf<String?>(null)
     var editImagePaths by mutableStateOf<List<String>>(emptyList())
     var editAnswers by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+        
+    var editCreatedAt by mutableStateOf(System.currentTimeMillis())
+        private set
+        
+    // 💡 自动保存防抖控制协程任务
+    private var autoSaveJob: kotlinx.coroutines.Job? = null
 
     // 🎙 录音进行时临时状态
     var isRecording by mutableStateOf(false)
@@ -91,24 +107,27 @@ class DiaryViewModel(
      */
     fun startEditing(diaryId: String?) {
         stopAllAudio()
+        autoSaveJob?.cancel() // 取消可能正在运行的自动保存
         if (diaryId == null) {
             // 新增模式：自动预分配 UUID，使录音/图片从一开始就能写入唯一绑定的沙盒位置
             editId = UUID.randomUUID().toString()
             editTitle = ""
-            editContent = ""
+            editContentValue = TextFieldValue("")
             editAudioPath = null
             editImagePaths = emptyList()
             editAnswers = emptyMap()
+            editCreatedAt = System.currentTimeMillis()
         } else {
             // 编辑模式：拉取仓库的持久化数据
             viewModelScope.launch {
                 repository.getDiaryById(diaryId)?.let { entry ->
                     editId = entry.id
                     editTitle = entry.title
-                    editContent = entry.content
+                    editContentValue = TextFieldValue(entry.content)
                     editAudioPath = entry.audioPath
                     editImagePaths = entry.imagePaths
                     editAnswers = entry.answers
+                    editCreatedAt = entry.createdAt
                 }
             }
         }
@@ -116,6 +135,9 @@ class DiaryViewModel(
 
     /**
      * 2. 🖼 将系统选图选择器的 Uri 安全拷贝至应用的私有沙盒媒体目录
+     */
+    /**
+     * 2. 🖼 将系统选图选择器的 Uri 安全拷贝至应用的私有沙盒媒体目录，并在光标处插入标签
      */
     fun addImageFromUri(uri: Uri) {
         viewModelScope.launch {
@@ -128,16 +150,40 @@ class DiaryViewModel(
                         }
                     }
                     // 以独占 UUID 命名防止重名覆盖
-                    val destFile = File(mediaDir, "img_${UUID.randomUUID()}.jpg")
+                    val filename = "img_${UUID.randomUUID()}.jpg"
+                    val destFile = File(mediaDir, filename)
                     destFile.outputStream().use { output ->
                         inputStream.copyTo(output)
                     }
                     editImagePaths = editImagePaths + destFile.absolutePath
+                    
+                    // 💡 实现在当前光标选中处就地插入插图标签
+                    insertImageTag(filename)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
             }
         }
+    }
+
+    /**
+     * 💡 在当前光标处插入占位图片标签并推进自动保存
+     */
+    fun insertImageTag(filename: String) {
+        val text = editContentValue.text
+        val selection = editContentValue.selection
+        val tag = "\n[image:$filename]\n"
+        
+        val newText = StringBuilder(text)
+            .replace(selection.start, selection.end, tag)
+            .toString()
+            
+        val newCursorPosition = selection.start + tag.length
+        editContentValue = TextFieldValue(
+            text = newText,
+            selection = TextRange(newCursorPosition)
+        )
+        triggerAutoSave()
     }
 
     /**
@@ -153,6 +199,7 @@ class DiaryViewModel(
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        triggerAutoSave()
     }
 
     /**
@@ -184,6 +231,7 @@ class DiaryViewModel(
             }
         }
         tempAudioFile = null
+        triggerAutoSave()
     }
 
     fun deleteAudio() {
@@ -199,6 +247,7 @@ class DiaryViewModel(
             }
         }
         editAudioPath = null
+        triggerAutoSave()
     }
 
     /**
@@ -236,23 +285,65 @@ class DiaryViewModel(
     /**
      * 6. 💾 封存并保存当前日记
      */
-    fun saveCurrentDiary() {
+    /**
+     * 💡 启动带 1.5 秒防抖（Debounce）的轻量级后台自动保存
+     */
+    fun triggerAutoSave() {
+        autoSaveJob?.cancel()
+        autoSaveJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(1500)
+            saveCurrentDiaryInternal(stopAudio = false)
+        }
+    }
+
+    /**
+     * 💡 提供外部供用户输入修改的封装接口并触发自动保存
+     */
+    fun updateTitle(title: String) {
+        editTitle = title
+        triggerAutoSave()
+    }
+
+    fun updateContentValue(value: TextFieldValue) {
+        editContentValue = value
+        triggerAutoSave()
+    }
+
+    fun updateAnswers(answers: Map<String, String>) {
+        editAnswers = answers
+        triggerAutoSave()
+    }
+
+    /**
+     * 💡 后台静默保存底层，支持选择是否强力中断录音硬件占用
+     */
+    private suspend fun saveCurrentDiaryInternal(stopAudio: Boolean = false) {
         val id = editId ?: return
-        viewModelScope.launch {
-            // 💡 如果用户没有输入标题，系统自动使用今天的日期作为保底标题，如 "2026年05月26日"
-            val todayStr = java.text.SimpleDateFormat("yyyy年MM月dd日", java.util.Locale.getDefault()).format(java.util.Date())
-            val finalTitle = editTitle.ifBlank { todayStr }
-            
-            val entry = DiaryEntry(
-                id = id,
-                title = finalTitle,
-                content = editContent,
-                audioPath = editAudioPath,
-                imagePaths = editImagePaths,
-                answers = editAnswers
-            )
-            repository.saveDiary(entry)
+        val todayStr = java.text.SimpleDateFormat("yyyy年MM月dd日", java.util.Locale.getDefault()).format(java.util.Date())
+        val finalTitle = editTitle.ifBlank { todayStr }
+        
+        val entry = DiaryEntry(
+            id = id,
+            title = finalTitle,
+            content = editContent,
+            audioPath = editAudioPath,
+            imagePaths = editImagePaths,
+            answers = editAnswers,
+            createdAt = editCreatedAt
+        )
+        repository.saveDiary(entry)
+        if (stopAudio) {
             stopAllAudio()
+        }
+    }
+
+    /**
+     * 6. 💾 强力同步物理存盘（用于点击保存按钮、退出页面兜底强制保存等）
+     */
+    fun saveCurrentDiary() {
+        autoSaveJob?.cancel()
+        viewModelScope.launch {
+            saveCurrentDiaryInternal(stopAudio = true)
         }
     }
 

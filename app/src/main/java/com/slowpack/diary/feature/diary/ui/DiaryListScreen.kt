@@ -31,6 +31,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.slowpack.diary.feature.diary.utils.DiaryContentParser
 
 /**
  * 💡 高颜值瀑布流多媒体日记列表屏
@@ -228,7 +229,7 @@ fun DiaryCard(
             Spacer(modifier = Modifier.height(4.dp))
             
             Text(
-                text = diary.content,
+                text = DiaryContentParser.stripImageTags(diary.content),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
