@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NoteAlt
@@ -69,14 +70,15 @@ fun DiaryListScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { 
-                    viewModel.startEditing(null)
+                    // 💡 点击直接全自动聚焦/载入今天的这篇唯一日记并返回编辑页
+                    viewModel.loadOrCreateTodayDiary()
                     onNavigateToEdit(null) 
                 },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = Color.White,
                 shape = FloatingActionButtonDefaults.largeShape
             ) {
-                Icon(Icons.Default.Add, contentDescription = "新建日记")
+                Icon(Icons.Default.Edit, contentDescription = "聚焦今日")
             }
         }
     ) { padding ->

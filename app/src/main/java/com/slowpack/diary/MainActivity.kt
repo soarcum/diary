@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -54,8 +55,13 @@ class MainActivity : ComponentActivity() {
                         }
                     )
 
-                    // 💡 极简高可靠的状态机单页路由控制
-                    var currentScreen by remember { mutableStateOf("list") }
+                    // 💡 首次载入界面时，全自动异步加载今日日记（已存在则继续编辑，未存在则新建聚焦）
+                    LaunchedEffect(Unit) {
+                        diaryViewModel.loadOrCreateTodayDiary()
+                    }
+
+                    // 💡 极简高可靠的状态机单页路由控制，默认加载"edit"极简编辑屏
+                    var currentScreen by remember { mutableStateOf("edit") }
 
                     if (currentScreen == "list") {
                         DiaryListScreen(

@@ -14,7 +14,8 @@ data class DiaryEntry(
     val content: String,
     val audioPath: String? = null,
     val imagePaths: List<String> = emptyList(),
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val answers: Map<String, String> = emptyMap()
 ) {
     /**
      * 将实体转换为 JSONObject 方便持久化写入文件
@@ -31,6 +32,12 @@ data class DiaryEntry(
         json.put("imagePaths", imagesArray)
         
         json.put("createdAt", createdAt)
+        
+        // 💡 序列化启发式引导问题作答
+        val answersJson = JSONObject()
+        answers.forEach { (key, value) -> answersJson.put(key, value) }
+        json.put("answers", answersJson)
+        
         return json
     }
 
@@ -53,7 +60,18 @@ data class DiaryEntry(
             }
             val createdAt = json.getLong("createdAt")
             
-            return DiaryEntry(id, title, content, audioPath, imagePaths, createdAt)
+            // 💡 防御性安全读取启发式引导作答映射，保障旧日记格式完全不损坏
+            val answers = mutableMapOf<String, String>()
+            val answersJson = json.optJSONObject("answers")
+            if (answersJson != null) {
+                val keys = answersJson.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    answers[key] = answersJson.getString(key)
+                }
+            }
+            
+            return DiaryEntry(id, title, content, audioPath, imagePaths, createdAt, answers)
         }
     }
 }

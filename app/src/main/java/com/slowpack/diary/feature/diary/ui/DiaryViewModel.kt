@@ -40,6 +40,7 @@ class DiaryViewModel(
     var editContent by mutableStateOf("")
     var editAudioPath by mutableStateOf<String?>(null)
     var editImagePaths by mutableStateOf<List<String>>(emptyList())
+    var editAnswers by mutableStateOf<Map<String, String>>(emptyMap())
 
     // 🎙 录音进行时临时状态
     var isRecording by mutableStateOf(false)
@@ -48,6 +49,42 @@ class DiaryViewModel(
     // ▶ 音频播发中全局状态
     var playingDiaryId by mutableStateOf<String?>(null)
     var isPlayingAudio by mutableStateOf(false)
+
+    /**
+     * 📅 自动定位或创建今天的日记
+     */
+    fun loadOrCreateTodayDiary() {
+        viewModelScope.launch {
+            val todayStart = getTodayStartTimestamp()
+            val todayEnd = getTodayEndTimestamp()
+            
+            // 💡 从内存里的 diaries 状态流中寻找今天创建的日记
+            val todayDiary = diaries.value.firstOrNull { it.createdAt in todayStart..todayEnd }
+            if (todayDiary != null) {
+                startEditing(todayDiary.id)
+            } else {
+                startEditing(null)
+            }
+        }
+    }
+
+    private fun getTodayStartTimestamp(): Long {
+        val cal = java.util.Calendar.getInstance()
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+
+    private fun getTodayEndTimestamp(): Long {
+        val cal = java.util.Calendar.getInstance()
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 23)
+        cal.set(java.util.Calendar.MINUTE, 59)
+        cal.set(java.util.Calendar.SECOND, 59)
+        cal.set(java.util.Calendar.MILLISECOND, 999)
+        return cal.timeInMillis
+    }
 
     /**
      * 1. 🆕 开始日记的编辑或新建，并重置音频硬件状态防止串音
@@ -61,6 +98,7 @@ class DiaryViewModel(
             editContent = ""
             editAudioPath = null
             editImagePaths = emptyList()
+            editAnswers = emptyMap()
         } else {
             // 编辑模式：拉取仓库的持久化数据
             viewModelScope.launch {
@@ -70,6 +108,7 @@ class DiaryViewModel(
                     editContent = entry.content
                     editAudioPath = entry.audioPath
                     editImagePaths = entry.imagePaths
+                    editAnswers = entry.answers
                 }
             }
         }
@@ -200,12 +239,17 @@ class DiaryViewModel(
     fun saveCurrentDiary() {
         val id = editId ?: return
         viewModelScope.launch {
+            // 💡 如果用户没有输入标题，系统自动使用今天的日期作为保底标题，如 "2026年05月26日"
+            val todayStr = java.text.SimpleDateFormat("yyyy年MM月dd日", java.util.Locale.getDefault()).format(java.util.Date())
+            val finalTitle = editTitle.ifBlank { todayStr }
+            
             val entry = DiaryEntry(
                 id = id,
-                title = editTitle.ifBlank { "无标题日记" },
+                title = finalTitle,
                 content = editContent,
                 audioPath = editAudioPath,
-                imagePaths = editImagePaths
+                imagePaths = editImagePaths,
+                answers = editAnswers
             )
             repository.saveDiary(entry)
             stopAllAudio()
