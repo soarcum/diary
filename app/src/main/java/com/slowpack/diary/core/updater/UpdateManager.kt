@@ -123,9 +123,19 @@ object UpdateManager {
                         val name = asset.getString("name")
                         // 寻找构建产物中的 APK 文件
                         if (name.endsWith(".apk")) {
+                            val apiDownloadUrl = asset.getString("url")
+                            val browserDownloadUrl = asset.getString("browser_download_url")
+                            
+                            // 💡 针对公开仓库（GITHUB_TOKEN为空），在 downloadUrl 中预先拼接国内高速代理，私有仓库走 api 凭证路径
+                            val finalUrl = if (GITHUB_TOKEN.isEmpty()) {
+                                "https://ghp.ci/$browserDownloadUrl"
+                            } else {
+                                apiDownloadUrl
+                            }
+                            
                             return@withContext UpdateInfo(
                                 version = tagName,
-                                downloadUrl = asset.getString("url"),
+                                downloadUrl = finalUrl,
                                 body = releaseBody
                             )
                         }
@@ -183,12 +193,32 @@ object UpdateManager {
             return@withContext
         }
 
+        // 💡 尝试解析出被预先代理的源 GitHub 真实下载地址，以支持多代理灾备切换
+        val rawBrowserUrl = if (downloadUrl.startsWith("https://ghp.ci/")) {
+            downloadUrl.removePrefix("https://ghp.ci/")
+        } else {
+            ""
+        }
+
         var lastError: String? = null
         for (attempt in 1..MAX_RETRY) {
             Log.i(TAG, "准备开始下载新版本，尝试次数 $attempt/$MAX_RETRY")
             onStateChange(DownloadState.Downloading(0, 0, 0))
+            
+            // 💡 动态分配最快镜像加速通道，当主代理节点失效时自动更换备份代理，以求下载自愈与多点高可靠
+            val targetUrl = if (rawBrowserUrl.isNotEmpty()) {
+                when (attempt) {
+                    1 -> "https://ghp.ci/$rawBrowserUrl"
+                    2 -> "https://mirror.ghproxy.com/$rawBrowserUrl"
+                    else -> rawBrowserUrl // 兜底第三次尝试直连 GitHub 官方源
+                }
+            } else {
+                downloadUrl
+            }
+            
+            Log.i(TAG, "正在使用镜像加速节点下载 ($attempt/$MAX_RETRY): $targetUrl")
             try {
-                downloadApk(downloadUrl, file, onStateChange)
+                downloadApk(targetUrl, file, onStateChange)
                 Log.i(TAG, "下载成功，总大小: ${file.length()} 字节")
                 onStateChange(DownloadState.Installing(file))
                 installApk(context, file)
