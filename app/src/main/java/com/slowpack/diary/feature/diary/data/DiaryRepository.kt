@@ -27,4 +27,9 @@ interface DiaryRepository {
      * 根据 ID 删除单条日记，并联动清除其沙盒中的多媒体文件（图片及音频）
      */
     suspend fun deleteDiary(id: String)
+
+    /**
+     * 一键清空全部日记及其多媒体附件
+     */
+    suspend fun deleteAll()
 }

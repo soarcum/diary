@@ -9,13 +9,19 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.slowpack.diary.core.settings.AppSettings
 import com.slowpack.diary.feature.diary.data.DiaryEntry
 import com.slowpack.diary.feature.diary.data.DiaryRepository
 import com.slowpack.diary.feature.diary.utils.AudioHandler
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -31,10 +37,26 @@ class DiaryViewModel(
 
     private val context = application.applicationContext
     private val audioHandler = AudioHandler(context)
+    private val settings = AppSettings.get(context)
 
     // 💡 反应式只读日记数据流，通过 StateFlow 向上层 UI 提供稳定重绘支撑
     val diaries = repository.getAllDiaries()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // 🔍 列表搜索关键字（标题/正文/启发问答/日期文本）
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: kotlinx.coroutines.flow.StateFlow<String> get() = _searchQuery
+
+    // 🔍 派生数据流：根据 searchQuery 过滤后的日记列表
+    val filteredDiaries = combine(diaries, _searchQuery) { list, q ->
+        if (q.isBlank()) list else filterDiaries(list, q.trim())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // ☑️ 批量操作多选模式
+    var isSelectionMode by mutableStateOf(false)
+        private set
+    var selectedIds by mutableStateOf<Set<String>>(emptySet())
+        private set
 
     // 💡 当前撰写与编辑日记页面的核心字段状态
     var editId by mutableStateOf<String?>(null)
@@ -170,15 +192,23 @@ class DiaryViewModel(
      * 💡 在当前光标处插入占位图片标签并推进自动保存
      */
     fun insertImageTag(filename: String) {
+        insertTextAtCursor("\n[image:$filename]\n")
+    }
+
+    /**
+     * ✍ 通用底层：在正文当前光标/选中处插入任意文本，并自动推进光标到末尾
+     * 服务于编辑器工具栏快捷插入（时间、心情、分隔线、待办、标签等）
+     */
+    fun insertTextAtCursor(insertion: String) {
+        if (insertion.isEmpty()) return
         val text = editContentValue.text
         val selection = editContentValue.selection
-        val tag = "\n[image:$filename]\n"
-        
+
         val newText = StringBuilder(text)
-            .replace(selection.start, selection.end, tag)
+            .replace(selection.start, selection.end, insertion)
             .toString()
-            
-        val newCursorPosition = selection.start + tag.length
+
+        val newCursorPosition = selection.start + insertion.length
         editContentValue = TextFieldValue(
             text = newText,
             selection = TextRange(newCursorPosition)
@@ -286,13 +316,71 @@ class DiaryViewModel(
      * 6. 💾 封存并保存当前日记
      */
     /**
-     * 💡 启动带 1.5 秒防抖（Debounce）的轻量级后台自动保存
+     * 💡 启动可配置防抖（Debounce）时长的轻量级后台自动保存，延时由 AppSettings 实时驱动
      */
     fun triggerAutoSave() {
         autoSaveJob?.cancel()
         autoSaveJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(1500)
+            kotlinx.coroutines.delay(settings.autoSaveDelayMs.value)
             saveCurrentDiaryInternal(stopAudio = false)
+        }
+    }
+
+    /**
+     * 🔍 更新搜索关键字，触发列表反应式重组
+     */
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun clearSearch() {
+        _searchQuery.value = ""
+    }
+
+    /**
+     * 🔍 关键字过滤：标题 + 正文（已剥离图片标签） + 启发问答 + 创建日期文本
+     */
+    private fun filterDiaries(list: List<DiaryEntry>, q: String): List<DiaryEntry> {
+        val keyword = q.lowercase()
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        return list.filter { entry ->
+            entry.title.lowercase().contains(keyword) ||
+                entry.content.lowercase().contains(keyword) ||
+                entry.answers.values.any { it.lowercase().contains(keyword) } ||
+                dateFmt.format(Date(entry.createdAt)).contains(keyword)
+        }
+    }
+
+    /**
+     * ☑️ 多选模式控制
+     */
+    fun enterSelectionMode(initialId: String? = null) {
+        isSelectionMode = true
+        selectedIds = if (initialId != null) setOf(initialId) else emptySet()
+    }
+
+    fun exitSelectionMode() {
+        isSelectionMode = false
+        selectedIds = emptySet()
+    }
+
+    fun toggleSelection(id: String) {
+        selectedIds = if (selectedIds.contains(id)) selectedIds - id else selectedIds + id
+    }
+
+    fun selectAll(ids: List<String>) {
+        selectedIds = ids.toSet()
+    }
+
+    /**
+     * 🧹 清空全部日记（设置中的危险操作专用）
+     */
+    fun deleteAllDiaries(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            stopAllAudio()
+            repository.deleteAll()
+            exitSelectionMode()
+            onDone()
         }
     }
 

@@ -71,4 +71,16 @@ object DiaryContentParser {
         // 过滤空格及空换行，统计真实输入字数
         return cleanText.replace(Regex("\\s+"), "").length
     }
+
+    /**
+     * 4. 📝 把正文中的 [image:xxx.jpg] 标签转换为 Markdown 图片语法 ![](prefix/xxx.jpg)
+     * 服务于导出场景，让导出后的 .md 在 Typora / Obsidian 直接渲染图文。
+     */
+    fun imageTagToMarkdown(content: String, prefix: String): String {
+        if (content.isBlank()) return ""
+        return imageTagRegex.replace(content) { match ->
+            val filename = match.groupValues[1]
+            "\n\n![]($prefix$filename)\n\n"
+        }
+    }
 }

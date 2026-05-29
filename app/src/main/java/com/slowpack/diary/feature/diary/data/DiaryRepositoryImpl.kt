@@ -103,4 +103,14 @@ class DiaryRepositoryImpl(private val context: Context) : DiaryRepository {
         }
         refreshDiaries()
     }
+
+    override suspend fun deleteAll(): Unit = withContext(Dispatchers.IO) {
+        // 💡 物理回收全部多媒体附件，避免私有沙盒残留
+        val mediaDir = File(context.filesDir, "diary_media")
+        if (mediaDir.exists()) {
+            mediaDir.listFiles()?.forEach { it.delete() }
+        }
+        diariesDir.listFiles { _, name -> name.endsWith(".json") }?.forEach { it.delete() }
+        refreshDiaries()
+    }
 }

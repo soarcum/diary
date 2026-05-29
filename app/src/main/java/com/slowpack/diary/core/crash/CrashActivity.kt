@@ -74,7 +74,7 @@ class CrashActivity : ComponentActivity() {
         val fullReport = "$deviceInfo\n\n$crashInfo"
 
         setContent {
-            AppTheme(darkTheme = true) { // 崩溃界面强制使用沉浸式暗色主题，符合程序员审美且方便识别异常
+            AppTheme(themeMode = com.slowpack.diary.core.settings.ThemeMode.DARK) { // 崩溃界面强制使用沉浸式暗色主题，符合程序员审美且方便识别异常
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

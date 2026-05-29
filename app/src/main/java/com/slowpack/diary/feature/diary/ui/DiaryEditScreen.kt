@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.slowpack.diary.core.settings.AppSettings
 import com.slowpack.diary.feature.diary.utils.DiaryContentParser
 
 /**
@@ -45,6 +46,11 @@ fun DiaryEditScreen(
     val scrollState = rememberScrollState()
     var isMenuExpanded by remember { mutableStateOf(false) }
     var isPreviewMode by remember { mutableStateOf(false) }
+
+    // 💡 实时订阅用户设置项，控制可选 UI 模块的显隐
+    val settings = remember { AppSettings.get(context) }
+    val showToolbar by settings.showEditorToolbar.collectAsState()
+    val showPromptPanel by settings.showPromptPanel.collectAsState()
 
     // 💡 系统图片选择启动器
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -141,16 +147,27 @@ fun DiaryEditScreen(
                             ),
                             modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
                         )
-            
+
+                        if (showToolbar) {
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            // 💡 3.5 编辑器快捷插入工具栏：时间/日期/心情/天气/分隔线/待办/引用/标签
+                            EditorToolbar(
+                                onInsert = { viewModel.insertTextAtCursor(it) }
+                            )
+                        }
+
                         Spacer(modifier = Modifier.height(24.dp))
-            
+
                         // 💡 4. 写不出东西时的 10 区块启发式问答区 (手风琴优雅折叠)
-                        PromptQuestionsPanel(
-                            answers = viewModel.editAnswers,
-                            onAnswerChange = { key, valStr ->
-                                viewModel.updateAnswers(viewModel.editAnswers + (key to valStr))
-                            }
-                        )
+                        if (showPromptPanel) {
+                            PromptQuestionsPanel(
+                                answers = viewModel.editAnswers,
+                                onAnswerChange = { key, valStr ->
+                                    viewModel.updateAnswers(viewModel.editAnswers + (key to valStr))
+                                }
+                            )
+                        }
                     }
                 }
             }

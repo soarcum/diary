@@ -1,19 +1,25 @@
 package com.slowpack.diary.feature.diary.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NoteAlt
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,47 +49,85 @@ import com.slowpack.diary.feature.diary.utils.DiaryContentParser
 @Composable
 fun DiaryListScreen(
     viewModel: DiaryViewModel,
-    onNavigateToEdit: (String?) -> Unit
+    onNavigateToEdit: (String?) -> Unit,
+    onNavigateToSettings: () -> Unit,
+    onRequestExport: (List<DiaryEntry>) -> Unit
 ) {
-    val diaries by viewModel.diaries.collectAsState()
-    
+    val allDiaries by viewModel.diaries.collectAsState()
+    val diaries by viewModel.filteredDiaries.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
+
     // 💡 删除对话框状态维护
     var diaryToDelete by remember { mutableStateOf<DiaryEntry?>(null) }
-    
+    var searchOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+
+    val isSelectionMode = viewModel.isSelectionMode
+    val selectedIds = viewModel.selectedIds
+
     Scaffold(
         topBar = {
-            LargeTopAppBar(
-                title = { 
-                    Column {
-                        Text("Diary", fontWeight = FontWeight.Bold)
-                        Text(
-                            "记录生活的美好瞬间 · 共 ${diaries.size} 篇",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+            DiaryListTopBar(
+                isSelectionMode = isSelectionMode,
+                selectedCount = selectedIds.size,
+                totalCount = allDiaries.size,
+                searchOpen = searchOpen,
+                searchQuery = searchQuery,
+                menuOpen = menuOpen,
+                onSearchToggle = {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) viewModel.clearSearch()
                 },
-                colors = TopAppBarDefaults.largeTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
+                onSearchChange = { viewModel.updateSearchQuery(it) },
+                onMenuOpen = { menuOpen = true },
+                onMenuClose = { menuOpen = false },
+                onEnterSelection = {
+                    menuOpen = false
+                    viewModel.enterSelectionMode()
+                },
+                onOpenSettings = {
+                    menuOpen = false
+                    onNavigateToSettings()
+                },
+                onExitSelection = { viewModel.exitSelectionMode() },
+                onSelectAll = { viewModel.selectAll(diaries.map { it.id }) },
+                onExportSelected = {
+                    val picked = diaries.filter { selectedIds.contains(it.id) }
+                    if (picked.isNotEmpty()) onRequestExport(picked)
+                }
             )
         },
+        bottomBar = {
+            if (isSelectionMode) {
+                SelectionBottomBar(
+                    selectedCount = selectedIds.size,
+                    onExport = {
+                        val picked = diaries.filter { selectedIds.contains(it.id) }
+                        if (picked.isNotEmpty()) onRequestExport(picked)
+                    },
+                    onCancel = { viewModel.exitSelectionMode() }
+                )
+            }
+        },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { 
-                    // 💡 点击直接全自动聚焦/载入今天的这篇唯一日记并返回编辑页
-                    viewModel.loadOrCreateTodayDiary()
-                    onNavigateToEdit(null) 
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = Color.White,
-                shape = FloatingActionButtonDefaults.largeShape
-            ) {
-                Icon(Icons.Default.Edit, contentDescription = "聚焦今日")
+            if (!isSelectionMode) {
+                FloatingActionButton(
+                    onClick = {
+                        // 💡 点击直接全自动聚焦/载入今天的这篇唯一日记并返回编辑页
+                        viewModel.loadOrCreateTodayDiary()
+                        onNavigateToEdit(null)
+                    },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
+                    shape = FloatingActionButtonDefaults.largeShape
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "聚焦今日")
+                }
             }
         }
     ) { padding ->
         if (diaries.isEmpty()) {
+            val hasFilter = searchQuery.isNotBlank()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -96,21 +140,21 @@ fun DiaryListScreen(
                     modifier = Modifier.padding(horizontal = 32.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.NoteAlt,
-                        contentDescription = "暂无日记",
+                        imageVector = if (hasFilter) Icons.Default.Search else Icons.Default.NoteAlt,
+                        contentDescription = if (hasFilter) "没有匹配的日记" else "暂无日记",
                         modifier = Modifier.size(80.dp),
                         tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        "笔尖还未触及纸张",
+                        if (hasFilter) "没有匹配的日记" else "笔尖还未触及纸张",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "点击右下角的按钮，写下您的第一篇融合文字、语音与珍贵照片的立体日记吧",
+                        if (hasFilter) "试试其它关键字，或清空搜索框" else "点击右下角的按钮，写下您的第一篇融合文字、语音与珍贵照片的立体日记吧",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -132,17 +176,27 @@ fun DiaryListScreen(
                     DiaryCard(
                         diary = diary,
                         isPlaying = viewModel.playingDiaryId == diary.id && viewModel.isPlayingAudio,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = selectedIds.contains(diary.id),
                         onPlayClick = {
                             diary.audioPath?.let { path ->
                                 viewModel.togglePlayAudio(diary.id, path)
                             }
                         },
                         onClick = {
-                            viewModel.startEditing(diary.id)
-                            onNavigateToEdit(diary.id)
+                            if (isSelectionMode) {
+                                viewModel.toggleSelection(diary.id)
+                            } else {
+                                viewModel.startEditing(diary.id)
+                                onNavigateToEdit(diary.id)
+                            }
                         },
                         onLongClick = {
-                            diaryToDelete = diary
+                            if (isSelectionMode) {
+                                viewModel.toggleSelection(diary.id)
+                            } else {
+                                diaryToDelete = diary
+                            }
                         }
                     )
                 }
@@ -185,12 +239,18 @@ fun DiaryListScreen(
 fun DiaryCard(
     diary: DiaryEntry,
     isPlaying: Boolean,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onPlayClick: () -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val formattedDate = SimpleDateFormat("MM月dd日 HH:mm", Locale.getDefault()).format(Date(diary.createdAt))
-    
+    val containerColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -199,11 +259,22 @@ fun DiaryCard(
                 onClick = onClick,
                 onLongClick = onLongClick
             ),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-        )
+        colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
+            if (isSelectionMode) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onClick() }
+                    )
+                    Text(
+                        text = if (isSelected) "已选中" else "点选纳入导出",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             // 💡 如果添加了照片，展示第一张作为卡片封面
             if (diary.imagePaths.isNotEmpty()) {
                 AsyncImage(
@@ -217,7 +288,7 @@ fun DiaryCard(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
-            
+
             Text(
                 text = diary.title,
                 style = MaterialTheme.typography.titleMedium,
@@ -225,9 +296,9 @@ fun DiaryCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            
+
             Spacer(modifier = Modifier.height(4.dp))
-            
+
             Text(
                 text = DiaryContentParser.stripImageTags(diary.content),
                 style = MaterialTheme.typography.bodyMedium,
@@ -235,9 +306,9 @@ fun DiaryCard(
                 overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            
+
             Spacer(modifier = Modifier.height(12.dp))
-            
+
             // 💡 录音快捷操作行
             if (diary.audioPath != null) {
                 Surface(
@@ -275,7 +346,7 @@ fun DiaryCard(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
             }
-            
+
             // 💡 底部时间和状态指示器
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -287,7 +358,7 @@ fun DiaryCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                 )
-                
+
                 Row {
                     if (diary.imagePaths.size > 1) {
                         Icon(
@@ -304,6 +375,150 @@ fun DiaryCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+
+/**
+ * 💡 列表页顶部栏：动态在「常规模式」与「多选模式」之间切换
+ * - 常规：标题/统计 + 搜索切换 + 「⋮」菜单（设置、批量导出入口）
+ * - 多选：取消 + 已选 N 篇 + 全选 + 导出
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiaryListTopBar(
+    isSelectionMode: Boolean,
+    selectedCount: Int,
+    totalCount: Int,
+    searchOpen: Boolean,
+    searchQuery: String,
+    menuOpen: Boolean,
+    onSearchToggle: () -> Unit,
+    onSearchChange: (String) -> Unit,
+    onMenuOpen: () -> Unit,
+    onMenuClose: () -> Unit,
+    onEnterSelection: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onExitSelection: () -> Unit,
+    onSelectAll: () -> Unit,
+    onExportSelected: () -> Unit
+) {
+    if (isSelectionMode) {
+        TopAppBar(
+            navigationIcon = {
+                IconButton(onClick = onExitSelection) {
+                    Icon(Icons.Default.Close, contentDescription = "退出多选")
+                }
+            },
+            title = { Text("已选 $selectedCount 篇", fontWeight = FontWeight.Bold) },
+            actions = {
+                IconButton(onClick = onSelectAll) {
+                    Icon(Icons.Default.SelectAll, contentDescription = "全选")
+                }
+                IconButton(onClick = onExportSelected, enabled = selectedCount > 0) {
+                    Icon(Icons.Default.FileDownload, contentDescription = "导出选中")
+                }
+            }
+        )
+        return
+    }
+
+    Column {
+        TopAppBar(
+            title = {
+                Column {
+                    Text("Diary", fontWeight = FontWeight.Bold)
+                    Text(
+                        "记录生活的美好瞬间 · 共 $totalCount 篇",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            actions = {
+                IconButton(onClick = onSearchToggle) {
+                    Icon(
+                        imageVector = if (searchOpen) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = if (searchOpen) "关闭搜索" else "搜索日记"
+                    )
+                }
+                Box {
+                    IconButton(onClick = onMenuOpen) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "更多操作")
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuClose) {
+                        DropdownMenuItem(
+                            text = { Text("批量导出") },
+                            leadingIcon = { Icon(Icons.Default.DoneAll, contentDescription = null) },
+                            onClick = onEnterSelection
+                        )
+                        DropdownMenuItem(
+                            text = { Text("设置") },
+                            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                            onClick = onOpenSettings
+                        )
+                    }
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background
+            )
+        )
+        if (searchOpen) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text("搜索标题、正文、日期或问答内容...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Default.Close, contentDescription = "清空")
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+/**
+ * 💡 多选模式底部操作条：导出 / 取消
+ */
+@Composable
+private fun SelectionBottomBar(
+    selectedCount: Int,
+    onExport: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Surface(
+        tonalElevation = 8.dp,
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                Text("取消")
+            }
+            Button(
+                onClick = onExport,
+                enabled = selectedCount > 0,
+                modifier = Modifier.weight(2f)
+            ) {
+                Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("导出选中 $selectedCount 篇")
             }
         }
     }

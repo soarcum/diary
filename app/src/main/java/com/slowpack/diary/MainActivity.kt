@@ -2,8 +2,11 @@ package com.slowpack.diary
 
 import android.app.Application
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -22,15 +25,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.slowpack.diary.core.crash.GlobalExceptionHandler
+import com.slowpack.diary.core.settings.AppSettings
 import com.slowpack.diary.core.theme.AppTheme
 import com.slowpack.diary.core.updater.DownloadState
 import com.slowpack.diary.core.updater.UpdateInfo
 import com.slowpack.diary.core.updater.UpdateManager
+import com.slowpack.diary.feature.diary.data.DiaryEntry
 import com.slowpack.diary.feature.diary.data.DiaryRepositoryImpl
 import com.slowpack.diary.feature.diary.ui.DiaryEditScreen
 import com.slowpack.diary.feature.diary.ui.DiaryListScreen
 import com.slowpack.diary.feature.diary.ui.DiaryViewModel
+import com.slowpack.diary.feature.diary.utils.DiaryExporter
+import com.slowpack.diary.feature.settings.SettingsScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 💡 应用程序主入口 MainActivity
@@ -47,7 +56,12 @@ class MainActivity : ComponentActivity() {
         GlobalExceptionHandler.register(this)
 
         setContent {
-            AppTheme {
+            val appSettings = remember { AppSettings.get(applicationContext) }
+            val themeMode by appSettings.themeMode.collectAsState()
+            val dynamicColor by appSettings.dynamicColor.collectAsState()
+            val autoCheckUpdate by appSettings.autoCheckUpdate.collectAsState()
+
+            AppTheme(themeMode = themeMode, dynamicColor = dynamicColor) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -57,7 +71,7 @@ class MainActivity : ComponentActivity() {
 
                     // 💡 在本地安全初始化 JSON 物理读写存储实现
                     val repository = remember { DiaryRepositoryImpl(applicationContext) }
-                    
+
                     // 💡 利用 Factory 工厂设计模式注入 Repository 依赖，创建生命周期安全的 ViewModel
                     val diaryViewModel: DiaryViewModel = viewModel(
                         factory = object : ViewModelProvider.Factory {
@@ -75,25 +89,53 @@ class MainActivity : ComponentActivity() {
                     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
                     var downloadState by remember { mutableStateOf<DownloadState>(DownloadState.Idle) }
 
-                    // 💡 进入页面时后台默默检查更新，完美召回自动升级核心功能！
-                    LaunchedEffect(Unit) {
-                        updateInfo = UpdateManager.checkForUpdate(context)
+                    // 💡 进入页面时后台默默检查更新（受配置开关控制）
+                    LaunchedEffect(autoCheckUpdate) {
+                        if (autoCheckUpdate) {
+                            updateInfo = UpdateManager.checkForUpdate(context)
+                        }
+                    }
+
+                    // 📤 待导出条目缓存 + SAF 启动器（导出为 ZIP 压缩包）
+                    var pendingExport by remember { mutableStateOf<List<DiaryEntry>>(emptyList()) }
+                    val exportLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.CreateDocument("application/zip")
+                    ) { uri ->
+                        val target = pendingExport
+                        pendingExport = emptyList()
+                        if (uri != null && target.isNotEmpty()) {
+                            coroutineScope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    DiaryExporter.exportBatchAsZip(context, target, uri)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (ok) "📦 已导出 ${target.size} 篇日记" else "❌ 导出失败，请重试",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                diaryViewModel.exitSelectionMode()
+                            }
+                        }
                     }
 
                     // 💡 渲染业务屏幕
-                    if (currentScreen == "list") {
-                        DiaryListScreen(
+                    when (currentScreen) {
+                        "list" -> DiaryListScreen(
                             viewModel = diaryViewModel,
-                            onNavigateToEdit = {
-                                currentScreen = "edit"
+                            onNavigateToEdit = { currentScreen = "edit" },
+                            onNavigateToSettings = { currentScreen = "settings" },
+                            onRequestExport = { list ->
+                                pendingExport = list
+                                exportLauncher.launch(DiaryExporter.suggestBatchFileName())
                             }
                         )
-                    } else if (currentScreen == "edit") {
-                        DiaryEditScreen(
+                        "edit" -> DiaryEditScreen(
                             viewModel = diaryViewModel,
-                            onNavigateBack = {
-                                currentScreen = "list"
-                            }
+                            onNavigateBack = { currentScreen = "list" }
+                        )
+                        "settings" -> SettingsScreen(
+                            viewModel = diaryViewModel,
+                            onNavigateBack = { currentScreen = "list" }
                         )
                     }
 
